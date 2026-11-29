@@ -411,6 +411,106 @@ jobs:
           with zipfile.ZipFile(io.BytesIO(base64.b64decode(payload))) as z:
               z.extractall('android-camview-next')
           PY
+      - name: Apply Beta 2 camera and archive improvements
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("android-camview-next")
+          j=p/"app/src/main/java/pl/aiotunerhub/camviewnext"
+          def edit(file,a,b):
+           s=file.read_text()
+           assert a in s, str(file)+": "+a[:80]
+           file.write_text(s.replace(a,b,1))
+          edit(j/"Ui.java","l.setOrientation(1)","l.setOrientation(LinearLayout.VERTICAL)")
+          edit(p/"app/build.gradle","versionCode 200","versionCode 201")
+          edit(p/"app/build.gradle","2.0.0-beta1","2.0.0-beta2")
+          edit(p/"app/build.gradle","applicationId 'pl.aiotunerhub.camviewnext'","applicationId 'pl.aiotunerhub.camviewnext.stable'")
+          edit(p/"ci-smoke.sh","pl.aiotunerhub.camviewnext.test/","pl.aiotunerhub.camviewnext.stable.test/")
+          edit(p/"ci-smoke.sh","pl.aiotunerhub.camviewnext/.MainActivity","pl.aiotunerhub.camviewnext.stable/pl.aiotunerhub.camviewnext.MainActivity")
+          edit(p/"app/src/main/AndroidManifest.xml",'<activity android:name=".PlayerActivity"', '<activity android:name=".ArchiveActivity" android:exported="false" android:process=":player" android:configChanges="orientation|screenSize|keyboardHidden"/><activity android:name=".PlayerActivity"')
+          c=j/"Control.java"
+          s=c.read_text()
+          s=s.replace('if(!r.toLowerCase(Locale.ROOT).contains("success"))','if(!accepted(r))')
+          s=s.replace('String device="",media="",ptz="",token="",snapshotToken="",cgi="";','String device="",media="",ptz="",token="",snapshotToken="",cgi="",ptzLast="";int preference=0;')
+          s=s.replace('return e.getClass().getSimpleName();','String m=e.getMessage();return e.getClass().getSimpleName()+(m==null?"":": "+m.replaceAll("(?i)(https?://)[^\\\\s]+","$1[adres ukryty]"));')
+          a=s.index(" synchronized void move(");b=s.index(" synchronized String information()",a)
+          s=s[:a]+''' static boolean accepted(String response){String r=response.trim().toLowerCase(Locale.ROOT);return !r.contains("error")&&(r.contains("success")||r.contains("succeed")||r.equals("ok"));}
+           synchronized void move(String direction)throws Exception{
+           probe();if(!Arrays.asList("left","right","up","down","zoomin","zoomout").contains(direction))throw new Exception("Nieznany kierunek");
+           List<String> errors=new ArrayList<>();
+           if(preference!=2&&(!cgi.isEmpty()||preference==1))try{cgiMove(direction);ptzLast="HiChip CGI";return;}catch(Exception e){errors.add("CGI: "+safe(e));}
+           if(preference!=1&&!ptz.isEmpty()&&!token.isEmpty())try{onvifMove(direction);ptzLast="ONVIF";return;}catch(Exception e){errors.add("ONVIF: "+safe(e));}
+           if(preference==0&&cgi.isEmpty())try{cgiMove(direction);ptzLast="HiChip CGI";return;}catch(Exception e){errors.add("CGI: "+safe(e));}
+           throw new Exception(errors.isEmpty()?"Nie wykryto sterowania PTZ":String.join(" / ",errors));}
+           void cgiMove(String d)throws Exception{
+           LinkedHashSet<String> urls=new LinkedHashSet<>();if(!cgi.isEmpty()){urls.add(cgi.replace("param.cgi","ptzctrl.cgi")+"?");urls.add(cgi+"?cmd=ptzctrl&");}
+           for(String prefix:new String[]{"/web/cgi-bin/hi3510/","/cgi-bin/hi3510/"}){urls.add(base()+prefix+"ptzctrl.cgi?");urls.add(base()+prefix+"param.cgi?cmd=ptzctrl&");}
+           List<String> errors=new ArrayList<>();
+           for(String u:urls){try{String r=Http.text(c,u+"-step=1&-act="+d+"&-speed=45",null,null);if(!accepted(r))throw new Exception("brak potwierdzenia CGI");return;}catch(Exception ex){errors.add(safe(ex));}}
+           throw new Exception(String.join(", ",errors));}
+           void onvifMove(String d)throws Exception{
+           String p="<t:ProfileToken>"+Xml.esc(token)+"</t:ProfileToken>";boolean z=d.startsWith("zoom");
+           String vector=z?"<tt:Zoom x='"+(d.equals("zoomin")?"0.65":"-0.65")+"'/>":"<tt:PanTilt x='"+(d.equals("left")?"-0.65":d.equals("right")?"0.65":"0")+"' y='"+(d.equals("up")?"0.65":d.equals("down")?"-0.65":"0")+"'/>";
+           try{soap(ptz,PTZ,"ContinuousMove",p+"<t:Velocity>"+vector+"</t:Velocity><t:Timeout>PT1S</t:Timeout>");}
+           catch(Exception e){String rel=z?"<tt:Zoom x='"+(d.equals("zoomin")?"0.12":"-0.12")+"'/>":"<tt:PanTilt x='"+(d.equals("left")?"-0.12":d.equals("right")?"0.12":"0")+"' y='"+(d.equals("up")?"0.12":d.equals("down")?"-0.12":"0")+"'/>";soap(ptz,PTZ,"RelativeMove",p+"<t:Translation>"+rel+"</t:Translation>");return;}
+           try{Thread.sleep(750);}finally{soap(ptz,PTZ,"Stop",p+"<t:PanTilt>"+(!z)+"</t:PanTilt><t:Zoom>"+z+"</t:Zoom>");}}
+          ''' +s[b:]
+          c.write_text(s)
+          # Set actual preference before movement, keep network calls off UI thread.
+          a=j/"PlayerActivity.java"
+          s=a.read_text()
+          s=s.replace("Button quality,decode,sound,fill;","Button quality,decode,sound,fill,recordButton;boolean recording=false;File recordingDir;")
+          s=s.replace('Ui.heading(tools,this,"Sterowanie kamerą");','recordButton=Ui.button(this,"● Nagraj na telefon",this::toggleRecord);tools.addView(recordButton);tools.addView(Ui.button(this,"Nagrania telefonu / karta SD kamery",this::archive));Ui.heading(tools,this,"Sterowanie kamerą");')
+          s=s.replace('ptzPad(tools);tools.addView','ptzPad(tools);tools.addView(Ui.button(this,"Tryb sterowania PTZ",this::ptzMode));LinearLayout digital=Ui.row(this);tools.addView(digital);Ui.equal(digital,Ui.button(this,"Zoom cyfrowy +",()->digitalZoom(1.35f)),Ui.button(this,"Zoom cyfrowy −",()->digitalZoom(0.74f)));tools.addView',1)
+          s=s.replace('void close(){generation++;','void close(){if(recording)stopRecord();generation++;')
+          s=s.replace('result="PTZ: kamera potwierdziła polecenie";','result="PTZ "+control.ptzLast+": polecenie przyjęte (ruch do sprawdzenia)";')
+          s=s.replace(' @Override protected void onStop(){', ''' void digitalZoom(float factor){zoom=Math.max(1f,Math.min(4f,zoom*factor));transform();}
+           void ptzMode(){String[] items={"Auto – CGI, potem ONVIF","Tylko HiChip CGI","Tylko ONVIF"};new AlertDialog.Builder(this).setTitle("Tryb PTZ").setSingleChoiceItems(items,control.preference,(d,w)->{control.preference=w;mode.setText(items[w]);d.dismiss();}).setNegativeButton("Anuluj",null).show();}
+           void archive(){if(recording)stopRecord();Intent i=new Intent(this,ArchiveActivity.class);i.putExtra("camera",camera.json());startActivity(i);}
+           void toggleRecord(){if(recording){stopRecord();return;}if(player==null||!playing){Ui.toast(this,"Najpierw uruchom podgląd");return;}try{recordingDir=new File(getFilesDir(),"recordings");if(!recordingDir.isDirectory()&&!recordingDir.mkdirs())throw new IOException("Nie można utworzyć katalogu");if(!player.record(recordingDir.getAbsolutePath()))throw new IOException("VLC odrzucił nagrywanie");recording=true;recordButton.setText("■ Zakończ nagranie");mode.setText("Nagrywanie na telefon");}catch(Exception|LinkageError e){Ui.toast(this,"Nie można nagrywać: "+e.getClass().getSimpleName());}}
+           void stopRecord(){if(!recording)return;recording=false;boolean ok=false;try{ok=player!=null&&player.record(null);}catch(Exception|LinkageError ignored){}if(recordButton!=null)recordButton.setText("● Nagraj na telefon");if(mode!=null)mode.setText(ok?"Zakończono nagrywanie – sprawdź archiwum":"Nie potwierdzono zakończenia nagrywania");}
+           @Override protected void onStop(){''')
+          a.write_text(s)
+          # Archive browser (same-camera HTTP, no redirects, bounded download and local playback)
+          (j/"ArchiveActivity.java").write_text(r'''package pl.aiotunerhub.camviewnext;
+          import android.app.*;import android.os.*;import android.net.Uri;import android.view.*;import android.widget.*;import java.io.*;import java.net.*;import java.util.*;import java.util.concurrent.*;import java.util.regex.*;import org.videolan.libvlc.*;import org.videolan.libvlc.util.VLCVideoLayout;
+          public final class ArchiveActivity extends Activity {
+           Camera camera;final ExecutorService io=Executors.newSingleThreadExecutor();final Handler ui=new Handler(Looper.getMainLooper());LinearLayout list,root;TextView status;VLCVideoLayout video;LibVLC vlc;MediaPlayer player;boolean closed=false;String folder="/sd/";File playingFile;int serial=0;
+           @Override public void onCreate(Bundle b){super.onCreate(b);try{camera=Camera.from(getIntent().getStringExtra("camera"));camera.validate();}catch(Exception e){finish();return;}root=Ui.col(this);root.setBackgroundColor(Ui.BG);Ui.pad(this,root,10);setContentView(root);root.addView(Ui.button(this,"‹ Podgląd na żywo",this::finish));Ui.heading(root,this,"Archiwum nagrań");LinearLayout r=Ui.row(this);root.addView(r);Ui.equal(r,Ui.button(this,"Telefon",this::local),Ui.button(this,"Karta SD kamery",()->browse("/sd/")));status=Ui.text(this,"Wybierz źródło",14,Ui.MUTED);root.addView(status);video=new VLCVideoLayout(this);video.setBackgroundColor(0xff000000);root.addView(video,new LinearLayout.LayoutParams(-1,Ui.dp(this,195)));video.setVisibility(View.GONE);LinearLayout playback=Ui.row(this);root.addView(playback);Ui.equal(playback,Ui.button(this,"Pauza / play",()->{if(player!=null){if(player.isPlaying())player.pause();else player.play();}}),Ui.button(this,"−30 s",()->seek(-30000)),Ui.button(this,"+30 s",()->seek(30000)));ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));list=Ui.col(this);scroll.addView(list);local();}
+           void seek(long delta){if(player!=null&&player.isSeekable()){long t=Math.max(0,player.getTime()+delta);if(player.getLength()>0)t=Math.min(t,player.getLength());player.setTime(t);}}
+           void local(){serial++;list.removeAllViews();status.setText("Nagrania zapisane w aplikacji");File dir=new File(getFilesDir(),"recordings");File[] files=dir.listFiles(f->f.isFile()&&f.length()>0);if(files==null||files.length==0){list.addView(Ui.text(this,"Brak zapisanych nagrań",15,Ui.MUTED));return;}Arrays.sort(files,Comparator.comparingLong(File::lastModified).reversed());for(File f:files){list.addView(Ui.button(this,f.getName()+" • "+(f.length()/1024)+" KB",()->play(f)));}}
+           String base(){return "http://"+camera.host+":"+camera.http;}
+           void browse(String path){int id=++serial;folder=path;list.removeAllViews();status.setText("Odczyt: "+path);io.execute(()->{try{String html=Http.text(camera,base()+path,null,null);List<String> entries=SdFiles.entries(base(),path,html);ui.post(()->{if(closed||id!=serial)return;status.setText("Karta SD: "+path);if(!path.equals("/sd/"))list.addView(Ui.button(this,"‹ Folder nadrzędny",()->browse(path.substring(0,path.lastIndexOf('/',path.length()-2)+1))));if(entries.isEmpty())list.addView(Ui.text(this,"Brak dostępnych plików lub firmware nie udostępnia listy HTTP.",15,Ui.MUTED));for(String e:entries){String name=Uri.decode(e.substring(path.length()));if(e.endsWith("/"))list.addView(Ui.button(this,"▸ "+name,()->browse(e)));else list.addView(Ui.button(this,name,()->download(e)));}});}catch(Exception e){ui.post(()->{if(!closed&&id==serial)status.setText("Karta SD niedostępna: "+Control.safe(e));});}});}
+           void download(String path){int id=++serial;status.setText("Pobieranie pliku z kamery…");io.execute(()->{File temp=null;try{temp=File.createTempFile("sd-", ".part",getCacheDir());SdFiles.download(camera,base()+path,temp);File ready=SdFiles.prepare(temp,getCacheDir(),path);if(!ready.equals(temp))temp.delete();ui.post(()->{if(closed||id!=serial){ready.delete();return;}play(ready);status.setText("Nagranie SD: "+Uri.decode(path.substring(path.lastIndexOf('/')+1)));});}catch(Exception e){if(temp!=null)temp.delete();ui.post(()->{if(!closed&&id==serial)status.setText("Nie można odtworzyć: "+Control.safe(e));});}});}
+           void play(File file){release();try{playingFile=file;video.setVisibility(View.VISIBLE);vlc=new LibVLC(this,new ArrayList<>(Arrays.asList("--no-video-title-show")));player=new MediaPlayer(vlc);player.attachViews(video,null,false,true);Media m=new Media(vlc,Uri.fromFile(file));try{m.setHWDecoderEnabled(false,false);player.setMedia(m);}finally{m.release();}player.setEventListener(ev->{if(ev.type==MediaPlayer.Event.EncounteredError)ui.post(()->{if(!closed)status.setText("Błąd odtwarzania formatu nagrania");});});player.play();status.setText("Odtwarzanie: "+file.getName());}catch(Exception|LinkageError e){release();status.setText("Odtwarzanie niedostępne: "+e.getClass().getSimpleName());}}
+           void release(){if(player!=null){try{player.stop();player.detachViews();player.release();}catch(Exception|LinkageError ignored){}player=null;}if(vlc!=null){try{vlc.release();}catch(Exception|LinkageError ignored){}vlc=null;}if(playingFile!=null&&playingFile.getParentFile().equals(getCacheDir()))playingFile.delete();playingFile=null;}
+           @Override protected void onStop(){release();super.onStop();}
+           @Override protected void onDestroy(){closed=true;serial++;io.shutdownNow();release();ui.removeCallbacksAndMessages(null);super.onDestroy();}
+          }
+          ''')
+          (j/"SdFiles.java").write_text(r'''package pl.aiotunerhub.camviewnext;
+          import java.io.*;import java.net.*;import java.util.*;import java.util.regex.*;
+          final class SdFiles {
+           static List<String> entries(String base,String path,String html)throws Exception{
+           URI root=URI.create(base+path);LinkedHashSet<String> result=new LinkedHashSet<>();Matcher m=Pattern.compile("(?i)<a\\b[^>]*\\bhref\\s*=\\s*['\"]([^'\"]+)['\"]").matcher(html);
+           while(m.find()&&result.size()<1500){try{String href=m.group(1).replace("&amp;","&").replace(" ","%20");URI u=root.resolve(href).normalize();if(!Objects.equals(root.getScheme(),u.getScheme())||!Objects.equals(root.getAuthority(),u.getAuthority())||u.getQuery()!=null||u.getFragment()!=null)continue;String raw=u.getRawPath(),decoded=u.getPath();if(raw==null||decoded==null||!raw.startsWith(path)||!decoded.startsWith("/sd/")||decoded.contains("/../")||decoded.contains("/./")||decoded.contains("\\")||raw.equals(path))continue;String remainder=raw.substring(path.length());if(remainder.isEmpty()||remainder.substring(0,Math.max(0,remainder.length()-1)).contains("/"))continue;if(raw.endsWith("/")||raw.toLowerCase(Locale.ROOT).matches(".*\\.(264|265|h264|h265|mp4|avi|mkv|ts|mov|jpg|jpeg)$"))result.add(raw);}catch(Exception ignored){}}
+           List<String> out=new ArrayList<>(result);Collections.sort(out,Collections.reverseOrder());return out;}
+           static void download(Camera c,String url,File file)throws Exception{URL u=new URL(url);if(!u.getHost().equalsIgnoreCase(c.host)||!u.getPath().startsWith("/sd/")||!u.getProtocol().equals("http"))throw new IOException("Nieprawidłowy adres SD");String auth=null;for(int a=0;a<2;a++){HttpURLConnection h=(HttpURLConnection)u.openConnection(Proxy.NO_PROXY);try{h.setInstanceFollowRedirects(false);h.setConnectTimeout(5000);h.setReadTimeout(15000);if(auth!=null)h.setRequestProperty("Authorization",auth);int code=h.getResponseCode();if(code==401&&a==0){auth=Http.authorization(h.getHeaderField("WWW-Authenticate"),c,"GET",u);continue;}if(code!=200)throw new Http.Failure(code);long size=h.getContentLengthLong(),max=256L*1024*1024;if(size>max)throw new IOException("Plik przekracza 256 MB");try(InputStream in=h.getInputStream();OutputStream out=new FileOutputStream(file)){byte[] b=new byte[32768];long total=0;int n;while((n=in.read(b))!=-1){if(Thread.currentThread().isInterrupted())throw new IOException("Anulowano");total+=n;if(total>max)throw new IOException("Plik przekracza 256 MB");out.write(b,0,n);}if(total==0||(size>=0&&size!=total))throw new IOException("Niepełny plik");}return;}finally{h.disconnect();}}throw new Http.Failure(401);}
+           static File prepare(File input,File cache,String path)throws Exception{String lower=path.toLowerCase(Locale.ROOT);try(RandomAccessFile r=new RandomAccessFile(input,"r")){if(r.length()<4)throw new IOException("Za krótki plik");int magic=r.readInt();if(magic==0x48585653||magic==0x48585654){File out=File.createTempFile("sd-video-",magic==0x48585653?".h264":".hevc",cache);boolean ok=false;try(OutputStream o=new BufferedOutputStream(new FileOutputStream(out))){r.seek(4);int tag=0,count=0,v;while((v=r.read())!=-1){tag=(tag<<8)|v;if(tag!=0x48585646&&tag!=0x48584146)continue;if(r.getFilePointer()+12>r.length())break;long len=Integer.toUnsignedLong(Integer.reverseBytes(r.readInt()));r.skipBytes(8);long pos=r.getFilePointer();if(len==0||len>16*1024*1024||pos+len>r.length()){r.seek(Math.min(pos,r.length()));tag=0;continue;}if(tag==0x48585646){byte[] data=new byte[(int)len];r.readFully(data);int i=0;while(i+3<data.length&&!(data[i]==0&&data[i+1]==0&&(data[i+2]==1||(data[i+2]==0&&data[i+3]==1))))i++;if(i+3<data.length){o.write(data,i,data.length-i);count++;}}else r.seek(pos+len);tag=0;}if(count==0)throw new IOException("Nie rozpoznano klatek HXVS/HXVT");ok=true;}finally{if(!ok)out.delete();}return out;}}
+           String ext=lower.endsWith(".264")||lower.endsWith(".h264")?".h264":lower.endsWith(".265")||lower.endsWith(".h265")?".hevc":lower.substring(lower.lastIndexOf('.'));File ready=File.createTempFile("sd-play-",ext,cache);if(!input.renameTo(ready)){ready.delete();throw new IOException("Nie można zapisać pliku");}return ready;}
+          }
+          ''')
+          # JVM test uses the same source, and archive parser test.
+          t=p/"app/src/test/java/pl/aiotunerhub/camviewnext/ArchiveTest.java"
+          t.write_text(r'''package pl.aiotunerhub.camviewnext;
+          import org.junit.Test;import static org.junit.Assert.*;import java.util.*;import java.io.*;
+          public class ArchiveTest {
+           @Test public void sameHostOnly()throws Exception{List<String> a=SdFiles.entries("http://cam:80","/sd/","<a href='20261129/'>d</a><a href='http://else/sd/x.mp4'>x</a><a href='../'>p</a><a href='clip.264'>v</a><a href='%2e%2e/x.mp4'>p</a>");assertEquals(Arrays.asList("/sd/clip.264","/sd/20261129/"),a);}
+           @Test public void cgiAcknowledgement(){assertTrue(Control.accepted("[Succeed]"));assertTrue(Control.accepted("[Success]"));assertFalse(Control.accepted("[Error]"));}
+          }
+          ''')
+          
+          PY
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -434,15 +534,15 @@ jobs:
           curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o host-tests/lib/json.jar
           P=app/src/main/java/pl/aiotunerhub/camviewnext
           T=app/src/test/java/pl/aiotunerhub/camviewnext
-          javac --add-modules jdk.httpserver -cp 'host-tests/lib/*' -d host-tests/classes "$P"/{Camera,Control,Http,Xml}.java "$T"/*.java
-          java --add-modules jdk.httpserver -cp 'host-tests/classes:host-tests/lib/*' org.junit.runner.JUnitCore pl.aiotunerhub.camviewnext.ProtocolTest pl.aiotunerhub.camviewnext.MockCameraTest | tee smoke-protocols.txt
+          javac --add-modules jdk.httpserver -cp 'host-tests/lib/*' -d host-tests/classes "$P"/{Camera,Control,Http,Xml,SdFiles}.java "$T"/*.java
+          java --add-modules jdk.httpserver -cp 'host-tests/classes:host-tests/lib/*' org.junit.runner.JUnitCore pl.aiotunerhub.camviewnext.ProtocolTest pl.aiotunerhub.camviewnext.MockCameraTest pl.aiotunerhub.camviewnext.ArchiveTest | tee smoke-protocols.txt
       - name: Compile Android APK
         working-directory: android-camview-next
         run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Verify signature
         run: |
           mkdir -p out
-          cp android-camview-next/app/build/outputs/apk/debug/app-debug.apk out/AIO-CamView-NEXT-2.0.0-beta1.apk
+          cp android-camview-next/app/build/outputs/apk/debug/app-debug.apk out/AIO-CamView-NEXT-2.0.0-beta2.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose out/*.apk
           cd out && sha256sum *.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
