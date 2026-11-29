@@ -424,9 +424,34 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Compile, unit tests and lint
+      - name: Host JVM protocol tests
         working-directory: android-camview-next
-        run: gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+        run: |
+          set -euo pipefail
+          mkdir -p host-tests/lib host-tests/classes
+          curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/junit/junit/4.13.2/junit-4.13.2.jar -o host-tests/lib/junit.jar
+          curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar -o host-tests/lib/hamcrest.jar
+          curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o host-tests/lib/json.jar
+          P=app/src/main/java/pl/aiotunerhub/camviewnext
+          T=app/src/test/java/pl/aiotunerhub/camviewnext
+          javac --add-modules jdk.httpserver -cp 'host-tests/lib/*' -d host-tests/classes "$P"/{Camera,Control,Http,Xml}.java "$T"/*.java
+          java --add-modules jdk.httpserver -cp 'host-tests/classes:host-tests/lib/*' org.junit.runner.JUnitCore pl.aiotunerhub.camviewnext.ProtocolTest pl.aiotunerhub.camviewnext.MockCameraTest | tee smoke-protocols.txt
+      - name: Compile Android APK
+        working-directory: android-camview-next
+        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify signature
+        run: |
+          mkdir -p out
+          cp android-camview-next/app/build/outputs/apk/debug/app-debug.apk out/AIO-CamView-NEXT-2.0.0-beta1.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose out/*.apk
+          cd out && sha256sum *.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AIO-CamView-NEXT-APK
+          path: out/
+      - name: Android lint
+        working-directory: android-camview-next
+        run: gradle --no-daemon :app:lintDebug
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -440,16 +465,6 @@ jobs:
           target: google_apis
           disable-animations: true
           script: cd android-camview-next && bash ci-smoke.sh
-      - name: Verify signature
-        run: |
-          mkdir -p out
-          cp android-camview-next/app/build/outputs/apk/debug/app-debug.apk out/AIO-CamView-NEXT-2.0.0-beta1.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose out/*.apk
-          cd out && sha256sum *.apk > SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: AIO-CamView-NEXT-APK
-          path: out/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
