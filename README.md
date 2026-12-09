@@ -49,7 +49,7 @@ wget -q -O - https://raw.githubusercontent.com/OliOli2013/OpenCamView-Plugin/mai
 
 Instalator dobiera IPK dla `opkg` lub DEB dla `dpkg`, pobiera pakiet z oficjalnego repozytorium i weryfikuje SHA-256. **Po instalacji uruchom ponownie GUI Enigma2.** Przy ponownym uruchomieniu instalatora tej samej wersji zobaczysz komunikat, że aktualizacja nie jest wymagana.
 
-Instalacja ręczna z pliku skopiowanego do `/tmp`:
+Pobierz [IPK (OPKG)](https://github.com/OliOli2013/OpenCamView-Plugin/releases/download/v2.0.3/enigma2-plugin-extensions-opencamview_2.0.3_all.ipk) lub [DEB (DPKG)](https://github.com/OliOli2013/OpenCamView-Plugin/releases/download/v2.0.3/enigma2-plugin-extensions-opencamview_2.0.3_all.deb) z oficjalnego wydania. Skopiuj wybrany plik do `/tmp`:
 
 - IPK: `opkg install /tmp/enigma2-plugin-extensions-opencamview_2.0.3_all.ipk`
 - DEB: `dpkg -i /tmp/enigma2-plugin-extensions-opencamview_2.0.3_all.deb`
