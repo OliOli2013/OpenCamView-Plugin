@@ -1,0 +1,31 @@
+name: Enigma2 plugin tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  enigma2:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python3 -m unittest discover -s tests -v
+      - name: Verify published binaries and rebuild both formats
+        run: |
+          set -eu
+          sh -n installer.sh
+          (cd packages && sha256sum --strict -c SHA256SUMS)
+          cp packages/SHA256SUMS "$RUNNER_TEMP/published"
+          sh scripts/build_packages.sh
+          (cd packages && sha256sum --strict -c SHA256SUMS)
