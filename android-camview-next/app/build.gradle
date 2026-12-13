@@ -1,0 +1,18 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'pl.aiotunerhub.camviewnext'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'pl.aiotunerhub.camviewnext.stable'
+        minSdk 26
+        targetSdk 34
+        versionCode 201
+        versionName '2.0.0-beta2'
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies { implementation 'org.videolan.android:libvlc-all:3.6.0'; testImplementation 'junit:junit:4.13.2' }
+android { defaultConfig { testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner' } }
+dependencies { androidTestImplementation 'androidx.test:runner:1.6.2'; androidTestImplementation 'androidx.test:core:1.6.1'; androidTestImplementation 'androidx.test.ext:junit:1.2.1' }
+dependencies { androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.3.0' }
